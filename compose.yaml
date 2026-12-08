@@ -1,0 +1,48 @@
+services:
+  abuse-checker:
+    build: .
+    init: true
+    restart: "no"
+    environment:
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+      GPU_DEVICES: "${GPU_DEVICES:-0}"
+      QWEN_QUANTIZATION: "${QWEN_QUANTIZATION:-none}"
+      BATCH_FRAMES: "${BATCH_FRAMES:-4}"
+      CPU_THREADS: "${CPU_THREADS:-2}"
+      HF_HUB_DISABLE_TELEMETRY: "1"
+      HF_HOME: /app/models/huggingface-cache
+      OMP_NUM_THREADS: "${CPU_THREADS:-2}"
+      MKL_NUM_THREADS: "${CPU_THREADS:-2}"
+      OPENBLAS_NUM_THREADS: "${CPU_THREADS:-2}"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+    volumes:
+      - type: bind
+        source: ${INPUT_DIR:-./inputs}
+        target: /app/inputs
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ${MODELS_DIR:-./models}
+        target: /app/models
+      - type: bind
+        source: ${REPORTS_DIR:-./reports}
+        target: /app/reports
+      - type: bind
+        source: ./config/content-checker.json
+        target: /app/config/content-checker.json
+        read_only: true
+        bind:
+          create_host_path: false
+    command: ["--source", "/app/inputs", "--cpu-threads", "${CPU_THREADS:-2}"]
+    logging:
+      driver: local
+      options:
+        max-size: "10m"
+        max-file: "2"

@@ -1,0 +1,39 @@
+{
+  "visual": {
+    "sample_every_seconds": 2,
+    "inference_batch_frames": 4,
+    "max_frames_per_video": 1800,
+    "recheck_every_seconds": 1,
+    "recheck_radius_seconds": 4,
+    "max_second_pass_frames": 3600,
+    "nudenet": {
+      "enabled": true,
+      "device": "cuda:0",
+      "model_path": "models/nudenet/320n.onnx",
+      "model_revision": "nudenet-3.4.2-320n",
+      "inference_resolution": 320,
+      "review_score_threshold": 0.3
+    },
+    "violence": {
+      "enabled": true,
+      "backend": "transformers_qwen",
+      "quantization": "none",
+      "device": "cuda:0",
+      "model_dir": "models/qwen2.5-vl-7b",
+      "model_revision": "cc594898137f460bfe9f0759e9844b3ce807cfb5",
+      "min_pixels": 200704,
+      "max_pixels": 401408,
+      "prompts": [
+        "physical_fighting",
+        "graphic_injury_or_weapon_attack"
+      ]
+    }
+  },
+  "ffprobe": "ffprobe",
+  "reports": "../reports/content-checker",
+  "policy": "review_all",
+  "models_base": "../",
+  "policy_version": "smc-family-1",
+  "reporting_group_size": 1000,
+  "max_attempts": 2
+}

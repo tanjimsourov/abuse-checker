@@ -1,0 +1,9 @@
+.venv*/
+__pycache__/
+.pytest_cache/
+inputs/*
+models/*
+reports/*
+!inputs/.gitkeep
+!models/.gitkeep
+!reports/.gitkeep

@@ -1,0 +1,10 @@
+**/__pycache__
+**/.pytest_cache
+*.zip
+.git
+.env*
+.venv*
+inputs
+models
+reports
+tests

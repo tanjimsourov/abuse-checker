@@ -1,0 +1,15 @@
+Scan-only release — local verification
+
+Python 3.12 CPU test environment, OpenCV 4.14, FFmpeg installed.
+28 automated tests passed. Detector and GPU worker behavior is simulated where
+the tests require CUDA. Bash/sh launcher syntax checks passed. Tests cover
+inventory deduplication, multiple groups, resume, interrupted/failed work,
+visual findings and second pass, strict review import and exact-byte export
+gating, consolidated reports, and rejection of the removed rendering mode.
+
+The ZIP was also checked from a fresh extraction: CLI inventory and merge
+on two paths for one real generated MP4 preserved both input files, wrote
+JSON/CSV/XLSX, and did not grant playback approval or write video outputs.
+
+Not run: Docker build, real CUDA inference, performance and accuracy on the
+target library, or deployment on Vast.ai. No private server was accessed.
