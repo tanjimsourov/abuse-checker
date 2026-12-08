@@ -314,13 +314,21 @@ class VisualAnalyzer:
         if type(batch_frames) is not int or not 1 <= batch_frames <= 4:
             raise ValueError('inference_batch_frames must be an integer in 1..4')
         detector_errors = {d.name: 0 for d in self.detectors}
+        # A CUDA OOM is expensive to retry at the start of every pass/video.
+        # Remember the per-detector downshift for this loaded worker only.
+        cuda_caps = getattr(self, '_cuda_batch_caps', None)
+        if cuda_caps is None:
+            cuda_caps = self._cuda_batch_caps = {}
         batch_disabled = set()
+        def recorded_caps():
+            return {d.name:cuda_caps[id(d)] for d in self.detectors if id(d) in cuda_caps}
         report = {
             "status": "complete", "planned_count": int(planned_count),
             "scheduled_count": len(times), "decoded_count": 0,
             "prediction_cache_hits": 0, "inference_calls": 0,
             "model_invocations": 0, "batch_fallbacks": 0,
             "inference_batch_frames": batch_frames,
+            "cuda_batch_caps": recorded_caps(),
             "budget_limited": bool(budget_limited),
             "windows": windows or [], "samples": samples, "errors": errors,
             "detector_errors": detector_errors,
@@ -417,25 +425,38 @@ class VisualAnalyzer:
                         pending[cache_key][1].append(i)
                 keys = list(pending)
                 predictions = None
-                if len(keys) > 1 and id(detector) not in batch_disabled and callable(getattr(detector, 'predict_many', None)):
-                    report['model_invocations'] += 1
+                ident = id(detector)
+                size = min(len(keys),cuda_caps.get(ident,batch_frames))
+                while size > 1 and ident not in batch_disabled and callable(getattr(detector, 'predict_many', None)):
                     try:
-                        rows = detector.predict_many([pending[k][0] for k in keys])
-                        if not isinstance(rows, list) or len(rows) != len(keys):
-                            raise RuntimeError('Detector returned an incomplete frame batch')
-                        predictions = [validate(detector, hits) for hits in rows]
+                        predictions = []
+                        for offset in range(0,len(keys),size):
+                            step = keys[offset:offset+size]
+                            report['model_invocations'] += 1
+                            rows = detector.predict_many([pending[k][0] for k in step])
+                            if not isinstance(rows,list) or len(rows)!=len(step):
+                                raise RuntimeError('Detector returned an incomplete frame batch')
+                            predictions.extend(validate(detector,hits) for hits in rows)
                     except Exception as exc:
-                        # Do not lose screening coverage on an OOM or malformed
-                        # batched answer. Retry every frame independently.
-                        print(f'[SCREEN] {detector.name} batch failed; using single frames: {exc}', flush=True)
-                        batch_disabled.add(id(detector))
+                        predictions = None
+                        msg = str(exc).casefold()
+                        is_oom = (type(exc).__name__ == 'OutOfMemoryError'
+                                  or ('cuda' in msg and ('out of memory' in msg or ' oom' in msg)))
+                        if is_oom:
+                            size = max(1,size//2)
+                            cuda_caps[ident] = size
+                            report['cuda_batch_caps'] = recorded_caps()
+                        else:
+                            size = 1
+                            batch_disabled.add(ident)
+                        print(f'[SCREEN] {detector.name} batch failed; retrying with up to {size} frame(s): {exc}',flush=True)
                         report['batch_fallbacks'] += 1
-                    if predictions is None:
-                        # Outside the exception handler: failed tensor locals
-                        # can be reclaimed before the smaller inference call.
-                        torch = sys.modules.get('torch')
-                        if torch is not None and torch.cuda.is_initialized():
-                            torch.cuda.empty_cache()
+                    else:
+                        break
+                    # Leave the failed tensor's exception scope before retrying.
+                    torch = sys.modules.get('torch')
+                    if torch is not None and torch.cuda.is_initialized():
+                        torch.cuda.empty_cache()
                 for index, key in enumerate(keys):
                     frame, indexes = pending[key]
                     try:

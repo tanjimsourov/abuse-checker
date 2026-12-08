@@ -8,3 +8,8 @@ inputs
 models
 reports
 tests
+api-state/
+abuse-reports/
+*.pem
+*.key
+abuse-batch-reports/

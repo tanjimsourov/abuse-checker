@@ -1,15 +1,13 @@
-Scan-only release — local verification
+Abuse checker — RTX 3090 profile and prefetched MP4 batches
 
-Python 3.12 CPU test environment, OpenCV 4.14, FFmpeg installed.
-28 automated tests passed. Detector and GPU worker behavior is simulated where
-the tests require CUDA. Bash/sh launcher syntax checks passed. Tests cover
-inventory deduplication, multiple groups, resume, interrupted/failed work,
-visual findings and second pass, strict review import and exact-byte export
-gating, consolidated reports, and rejection of the removed rendering mode.
+42 tests passed locally from a fresh ZIP extraction. The suite checks the
+one-GPU preset and overrides, simulated CUDA OOM downshifts (including
+4-to-2 and 2-to-1 while keeping all samples), secure HTTPS/report download,
+caller timing, and a simulated 203-file run staged as 100/100/3. It verifies
+the next upload overlaps the scan and cleanup affects only acknowledged GPU
+copies. Bash launcher syntax was checked.
 
-The ZIP was also checked from a fresh extraction: CLI inventory and merge
-on two paths for one real generated MP4 preserved both input files, wrote
-JSON/CSV/XLSX, and did not grant playback approval or write video outputs.
-
-Not run: Docker build, real CUDA inference, performance and accuracy on the
-target library, or deployment on Vast.ai. No private server was accessed.
+The current profile is based on the dashboard (one 24 GiB RTX 3090 and six
+CPU threads), not a live benchmark. No real CUDA inference, external host,
+live Vast.ai instance or transfer rates were tested. Run the pilot in
+RTX3090-SETUP.md before picking a final throughput setting.

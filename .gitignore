@@ -7,3 +7,8 @@ reports/*
 !inputs/.gitkeep
 !models/.gitkeep
 !reports/.gitkeep
+api-state/
+abuse-reports/
+*.pem
+*.key
+abuse-batch-reports/

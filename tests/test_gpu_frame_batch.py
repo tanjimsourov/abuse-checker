@@ -39,7 +39,7 @@ class Detector:
 
 
 class FrameBatchTests(unittest.TestCase):
-    def run_pass(self, values, detector, batch=2, cache=True, bad_decode=None, ready=None):
+    def run_pass(self, values, detector, batch=2, cache=True, bad_decode=None, ready=None, analyzer=None):
         class Capture:
             def __init__(self, *_): self.t=0
             def isOpened(self): return True
@@ -51,7 +51,7 @@ class FrameBatchTests(unittest.TestCase):
                 if i==bad_decode: return False,None
                 return True,Frame(values[i])
             def release(self): pass
-        analyzer = object.__new__(VisualAnalyzer)
+        analyzer = analyzer or object.__new__(VisualAnalyzer)
         analyzer.cfg={'cache_identical_frames':cache, 'inference_batch_frames':batch}
         analyzer.detectors=[detector]
         cv=SimpleNamespace(VideoCapture=Capture,CAP_PROP_FPS=1,CAP_PROP_POS_MSEC=2)
@@ -78,6 +78,33 @@ class FrameBatchTests(unittest.TestCase):
         self.assertEqual(report['batch_fallbacks'],1)
         self.assertEqual(report['status'],'complete')
         self.assertEqual([h['label'] for h in hits],['1','2','3','4'])
+
+    def test_cuda_oom_avoids_repeating_failed_batch_on_next_video(self):
+        detector=Detector(fail_batch=True)
+        analyzer=object.__new__(VisualAnalyzer)
+        first, report1=self.run_pass([1,2],detector,analyzer=analyzer)
+        second, report2=self.run_pass([3,4],detector,analyzer=analyzer)
+        self.assertEqual(detector.batch_calls,[[1,2]])
+        self.assertEqual(detector.single_calls,[1,2,3,4])
+        self.assertEqual([x['label'] for x in first+second],['1','2','3','4'])
+        self.assertEqual(report1['status'],report2['status'])
+        self.assertEqual(report2['status'],'complete')
+
+    def test_four_frame_oom_downshifts_to_two_when_two_fit(self):
+        class TwoFit(Detector):
+            def predict_many(self, frames):
+                if len(frames)>2:
+                    self.batch_calls.append([f.value for f in frames])
+                    raise RuntimeError('CUDA out of memory')
+                return super().predict_many(frames)
+        detector=TwoFit()
+        analyzer=object.__new__(VisualAnalyzer)
+        a,_=self.run_pass([1,2,3,4],detector,batch=4,analyzer=analyzer)
+        b,report=self.run_pass([5,6,7,8],detector,batch=4,analyzer=analyzer)
+        self.assertEqual(detector.batch_calls,[[1,2,3,4],[1,2],[3,4],[5,6],[7,8]])
+        self.assertEqual(detector.single_calls,[])
+        self.assertEqual([h['label'] for h in a+b],list('12345678'))
+        self.assertEqual(report['status'],'complete')
 
     def test_partial_when_single_inference_fails(self):
         detector=Detector(fail_batch=True,bad_frame=2)

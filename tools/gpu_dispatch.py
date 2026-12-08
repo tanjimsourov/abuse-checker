@@ -184,6 +184,8 @@ def main(argv=None):
             def merge_all(c):merge(c,workers_dir.glob('*.sqlite3'))
             with connect(db) as c:
                 init_master(c);merge_all(c)
+                set_setting(c,'report_relative_sources',
+                            'yes' if cfg.get('report_relative_sources') is True else 'no')
                 files=source_files(source) if source.exists() else []
                 inventory(c,source,files,group_size,a.verify_hashes)
                 print(f'[INVENTORY] {len(files)} media paths',flush=True)

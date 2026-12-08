@@ -1,5 +1,7 @@
 # GPU Abuse Checker — scan only
 
+For the single RTX 3090 instance, start with [RTX3090-SETUP.md](RTX3090-SETUP.md).
+
 This package screens videos for **possible nudity and visible violence**. It
 writes reports, not videos. It never blurs, re-encodes, deletes or replaces
 source media. It does not analyse audio or lyrics, classify music, run karaoke
@@ -8,8 +10,8 @@ jobs or publish to a live catalog.
 ## Run on the NVIDIA GPU machine
 
 The checker needs a directory the instance can already read. Stage the inputs or
-mount your existing library read-only. The ZIP does not contain a REST API, FTP
-client, credentials or model weights. Keep the models and reports on writable
+mount your existing library read-only. The ZIP does not contain an FTP client, credentials
+or model weights. Keep the models and reports on writable
 local storage, outside the input tree. Do not put the SQLite databases on a
 network share.
 
@@ -95,6 +97,15 @@ reports; **do not use `--scan-only` alone to perform visual screening**.
 Exit codes: 0 = no detected technical failure in the requested operation,
 1 = setup/worker failure, 2 = technical failure or incomplete full run,
 130 = interrupted. A content flag is not a process error.
+
+## Download reports to another machine
+
+For caller-side video uploads with one batch prefetched during the scan, see
+[BATCH-SETUP.md](BATCH-SETUP.md).
+
+See [API-SETUP.md](API-SETUP.md) for the optional private HTTPS report API and
+the Windows/Linux download client. The GPU keeps its checkpoints; the caller
+saves independent copies of the reports. Existing CLI commands still work.
 
 ## Verification limits
 

@@ -245,6 +245,7 @@ def export(c,out,sig,policy,finished=True):
     out=Path(out);out.mkdir(parents=True,exist_ok=True)
     fields=['asset_id','source','reporting_group','source_integrity','visual_status','content_status','playback_eligible','finding_count','findings','error','policy_version','reviewer','decision']
     colors={'GREEN_REVIEWED':'DCF0DC','RED_CONFIRMED':'F6C4C4','ORANGE_REVIEW':'FFE2A6','UNVERIFIED_NO_FLAG':'E2E8F0','INCOMPLETE':'F5C6CB'}
+    relative_root = Path(setting(c,'source')) if setting(c,'report_relative_sources')=='yes' else None
     counts=Counter();stage_counts=Counter();group_counts={};review_ids=set();unique=set();active_unique=set()
     book=Workbook(write_only=True);sheet=book.create_sheet('Content review');sheet.freeze_panes='A2';sheet.append(fields)
     with (atomic_text(out/'catalog.jsonl') as jf,
@@ -277,7 +278,8 @@ def export(c,out,sig,policy,finished=True):
             payload=v['payload'] if v else {}
             if aid:unique.add(aid)
             if aid and check=='matching_attributes':active_unique.add(aid)
-            entry={'asset_id':aid,'source':p['path'],'reporting_group':p['reporting_group'],'source_integrity':check,
+            display = Path(p['path']).relative_to(relative_root).as_posix() if relative_root else p['path']
+            entry={'asset_id':aid,'source':display,'reporting_group':p['reporting_group'],'source_integrity':check,
                    'source_size':p['size'],'source_mtime_ns':p['mtime_ns'],'source_error':p['error'],
                    'analysis':{'visual':{'status':vs,'signature':sig,'attempts':attempts(c,aid,sig) if aid and sig else 0,
                       'result':payload or None}},
@@ -285,7 +287,7 @@ def export(c,out,sig,policy,finished=True):
             # A successful result is reusable by hash, not evidence that all paths are current.
             jf.write(json.dumps(entry,ensure_ascii=False)+'\n')
             hits=payload.get('findings',[])
-            flat=dict(asset_id=aid,source=p['path'],reporting_group=p['reporting_group'],source_integrity=check,visual_status=vs,
+            flat=dict(asset_id=aid,source=display,reporting_group=p['reporting_group'],source_integrity=check,visual_status=vs,
                       content_status=status,playback_eligible=status=='GREEN_REVIEWED',finding_count=len(hits),
                       findings=json.dumps(hits,ensure_ascii=False),error=p['error'] or payload.get('error',''),
                       policy_version=policy,reviewer=review['reviewer'] if review else '',decision=review['decision'] if review else '')
