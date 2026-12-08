@@ -1,69 +1,25 @@
-# RTX 3090 / six-CPU profile
+# RTX 3090 / CUDA 12.7 driver / 12 logical CPU threads
 
-This is a starting configuration for the pictured **single RTX 3090 with
-24 GiB VRAM and six allocated CPU threads**, not a measured speed claim.
-It preserves two-second screening, the denser flagged-window recheck, and
-both detectors. Start with:
+Starting profile for Vast instance 64802802: 24 GiB RTX 3090, 12 logical CPU threads, approximately 32 GB RAM, 229 GB disk. CUDA 12.6 PyTorch 2.10.0 / torchvision 0.25.0 and ONNX Runtime GPU 1.20.1 (CUDA 12.x, cuDNN 9). No host driver upgrade is needed just to try this runtime. Actual driver and real CUDA detector smoke tests are required.
 
-| Setting | Default |
-| --- | --- |
-| GPU | Logical CUDA GPU 0; one active scan worker |
-| Qwen | Original BF16 weights, no automatic quantization |
-| Frame inference group | 2 frames; compare 4 in a pilot |
-| CPU threads | 4 scanner threads by default; use 2 if the machine is shared |
-| Transfer | Up to 100 MP4s per batch, next batch uploaded during the current scan |
+The existing full BF16 Qwen weights and both visual detectors remain enabled. The sampling interval, second-pass window, frame limits, source hashing and strict human review policy are unchanged. The existing adaptive CUDA batch fallback preserves all requested frames. Initial 4 frames per inference group; reduce to 2 if repeated memory pressure occurs. Initial 8 library threads (not a hard CPU allocation); compare 4 and 6 in a representative pilot. One model worker per GPU. Do not run karaoke or K2 concurrently. CPU decoding, uploads and model initialization still take time. There is no promised utilization or per-video speed. Models are retained within each scan batch, not across the API's separate scan jobs.
 
-The CPU setting is a thread budget for the scan libraries, not a hard
-host-wide usage limit. Do not run the old karaoke GPU workload alongside
-the throughput pilot. If CUDA cannot fit a batched call, the worker retries
-with a smaller inference group and remembers that cap while it is loaded.
-It does not skip frames. If a frame cannot be processed even individually,
-the report stays partial rather than treating it as checked.
+## Native startup on Vast.ai
 
-## GPU instance
-
-After extracting the ZIP, use the native launch wrapper. Keep the existing
-HTTPS proxy or direct certificate and mapped port flags described in
-[BATCH-SETUP.md](BATCH-SETUP.md) and [API-SETUP.md](API-SETUP.md).
-Do not redefine or expose the caller's token; load the rotated token into
-`ABUSE_CHECKER_API_TOKEN` using your existing secret setup.
+Install FFmpeg, Python 3.11 with venv, git and Nginx (if you use the HTTPS proxy). If Python 3.11 is absent, install it using your normal environment or uv. Set PYTHON_BIN to the actual Python 3.11 executable. Run:
 
 ```bash
-cd /workspace/abuse-checker-rtx3090
 bash run-rtx3090-api.sh --check
-bash run-rtx3090-api.sh
 ```
 
-The normal launcher defaults to upload mode on the private local listener.
-If your current listener is direct HTTPS, pass your existing `--bind`,
-internal `--port`, `--cert` and `--key` values to the second command.
-Run the monitor in another GPU terminal while a pilot is scanning:
+The first invocation installs dependencies and prepares pinned models. The check loads both models and runs real CUDA smoke inference. Do not run the full batch if that fails. If upgrading an existing CUDA 12.8 environment, stop the service first, move `.venv-abuse` aside (for example to a directory outside the checkout), and then rerun the check. Keep models and reports. The new installer does not automatically delete your environment.
 
-```bash
-bash run-rtx3090-api.sh --monitor
-```
+After a successful check, inject a new private `ABUSE_CHECKER_API_TOKEN` and use `bash run-rtx3090-api.sh` to bind the private upload API at 127.0.0.1:8765. Configure the authenticated HTTPS proxy as described in API-SETUP.md and BATCH-SETUP.md. The new instance has a different public IP and port; obtain a new certificate for that IP. Do not expose plain HTTP publicly or disable certificate verification.
 
-## Tune using a controlled pilot
+For direct local scans: `CPU_THREADS=8 BATCH_FRAMES=4 bash run-native.sh --source ./inputs --gpus 0`. For Docker: `docker compose up --build --exit-code-from abuse-checker`; ensure the Docker host has the NVIDIA Container Toolkit and set INPUT_DIR in .env. The Compose workflow is a local scan, not the upload API.
 
-1. From the calling machine, run the batch client in [BATCH-SETUP.md](BATCH-SETUP.md)
-   with a small, representative MP4 folder (short and long clips, varied
-   resolutions and codecs). Use the same videos and output outside the
-   source tree. Discard neither flagged findings nor technical errors.
-2. After the baseline completes, use a **fresh caller output folder** and a
-   separate GPU `--state-dir` so the next pilot really scans those videos
-   instead of resuming completed work. Try
-   `BATCH_FRAMES=4 bash run-rtx3090-api.sh ...` only with GPU memory headroom;
-   keep the TLS flags the same. Test `CPU_THREADS=2` separately if CPU is
-   already busy. Change one setting per comparison.
-3. Compare elapsed scan and upload-wait times in the caller console and
-   `batch-plan.json`; verify GPU peak memory, incomplete reports and
-   `cuda_batch_caps` in individual visual evidence on the GPU. GPU-job
-   time includes scanner startup and report export. Upload time includes
-   local hashing and transfer. Choose the fastest run with comparable
-   screening coverage and no memory failures.
+## Pilot and monitoring
 
-First use includes the initial downloads, so do not compare a cold run
-with a warmed cache. This version reuses model files on disk but reloads
-the models for each batch. It overlaps uploads with scanning, not model
-startup. Neither a 95% utilization target nor a time for 100 videos can be
-guaranteed from the dashboard alone.
+Run the Windows upload client with `--max-batches 1` and compare the same representative videos on a separate state/output folder for each configuration. Use `bash run-rtx3090-api.sh --monitor` in a second terminal. Check peak VRAM, scan duration, GPU utilization, technical failures and coverage before selecting the fastest settings. `CPU_THREADS=4 BATCH_FRAMES=2 bash run-rtx3090-api.sh` is the conservative alternative. Reserve space for two uploaded batches and the model weights. With a 229 GB disk, keep the existing 60 GiB per-batch cap and 10 GiB free-space reserve or reduce batch size if necessary. Do not increase both without measuring.
+
+References: https://pytorch.org/get-started/previous-versions/ and https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html .

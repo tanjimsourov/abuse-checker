@@ -12,3 +12,4 @@ abuse-reports/
 *.pem
 *.key
 abuse-batch-reports/
+.abuse-install.lock
