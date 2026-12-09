@@ -2,6 +2,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+import csv
 import json
 import os
 from pathlib import Path
@@ -75,7 +76,7 @@ def route(job):
     return '/abuse/v1/batches/'+job
 
 
-def stage(client,source,batch):
+def stage(client,source,batch,*, return_digests=False, known_digests=None):
     start=time.monotonic()
     uploaded=0
     records=[];paths=[]
@@ -84,7 +85,7 @@ def stage(client,source,batch):
         expected=(item['bytes'],item['mtime_ns'])
         if p.is_symlink() or not p.resolve().is_relative_to(source) or signature(p)!=expected:
             raise ValueError('Source changed since the batch plan: '+str(p))
-        checksum=file_hash(p)
+        checksum=known_digests[item["path"]] if known_digests is not None else file_hash(p)
         if signature(p)!=expected:
             raise ValueError('Source changed while hashing: '+str(p))
         records.append({'path':item['path'],'bytes':item['bytes'],'sha256':checksum})
@@ -100,7 +101,62 @@ def stage(client,source,batch):
         uploaded+=rec['bytes']
         if signature(p)!=expected:
             raise ValueError('Source changed during upload: '+str(p))
-    return {'stage_seconds':round(time.monotonic()-start,3),'uploaded_bytes':uploaded}
+    stats = {'stage_seconds':round(time.monotonic()-start,3),'uploaded_bytes':uploaded}
+    if return_digests:
+        stats['sha256'] = [rec['sha256'] for rec in records]
+    return stats
+
+
+def write_abuse_status(source, batch, destination):
+    """Join the verified upload report to exact caller paths, never GPU paths."""
+    expected = [item['path'] for item in batch['files']]
+    if len(expected) != len(set(expected)):
+        raise ValueError('Batch plan contains duplicate source paths.')
+    wanted = set(expected)
+    report = json.loads((destination/'unified_review.json').read_text(encoding='utf-8'))
+    if not isinstance(report, list):
+        raise ValueError('Unexpected unified report format; GPU copies remain staged.')
+    statuses = {}
+    binary = {'ORANGE_REVIEW': 1, 'UNVERIFIED_NO_FLAG': 0}
+    known = set(binary) | {'INCOMPLETE', 'RED_CONFIRMED', 'GREEN_REVIEWED'}
+    for row in report:
+        if not isinstance(row, dict):
+            raise ValueError('Invalid unified report row; GPU copies remain staged.')
+        path, status = row.get('source'), row.get('content_status')
+        if (not isinstance(path, str) or path not in wanted or path in statuses
+                or not isinstance(status, str) or status not in known):
+            raise ValueError('Report contains a duplicate, unexpected path or status; GPU copies remain staged.')
+        complete = (row.get('source_integrity') == 'matching_attributes'
+                    and row.get('visual_status') == 'complete')
+        statuses[path] = binary.get(status) if complete else None
+    if statuses.keys() != wanted:
+        raise ValueError('Report is missing one or more requested source paths; GPU copies remain staged.')
+
+    result = destination/'abuse_status.csv'
+    fd, name = tempfile.mkstemp(dir=destination, prefix='.abuse-status-')
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8-sig', newline='') as f:
+            writer = csv.writer(f)
+            writer.writerow(('song_name', 'song_path', 'abuse'))
+            for relative in expected:
+                path = source/relative
+                writer.writerow((path.stem, str(path), statuses[relative]))
+            f.flush()
+            os.fsync(f.fileno())
+        if result.is_symlink() or (result.exists() and
+                (not result.is_file() or file_hash(name) != file_hash(result))):
+            raise FileExistsError('Existing abuse_status.csv differs; no file was overwritten.')
+        if not result.exists():
+            os.replace(name, result)
+            if os.name == 'posix':
+                dfd = os.open(destination, os.O_RDONLY | os.O_DIRECTORY)
+                try:
+                    os.fsync(dfd)
+                finally:
+                    os.close(dfd)
+    finally:
+        Path(name).unlink(missing_ok=True)
+    return result
 
 
 def run_batches(client,source,output,plan,plan_path,max_batches=None,retry_failed=False,interval=5):
@@ -128,6 +184,7 @@ def run_batches(client,source,output,plan,plan_path,max_batches=None,retry_faile
             receipt=status.get('report_sha256')
             if not isinstance(receipt,str) or not re.fullmatch(r'[0-9a-f]{64}',receipt):
                 raise ValueError('Missing valid report receipt; GPU copies remain staged.')
+            write_abuse_status(source,batch,destination)
             client.info(base+'/ack','PUT',{'report_sha256':receipt})
             plan['completed'][job]=status['status']
             plan.setdefault('timing',{})[job]=timing

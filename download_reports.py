@@ -53,13 +53,13 @@ class Client:
             raise ValueError('Invalid job ID.')
         return '/abuse/v1/jobs/'+job_id
 
-    def call(self, route, method='GET', data=None):
+    def call(self, route, method='GET', data=None, *, timeout=40):
         headers = dict(self.headers)
         if data is not None:
             headers['Content-Type'] = 'application/json'
             data = json.dumps(data).encode('utf-8')
         return self.opener.open(request.Request(self.base+route,data=data,headers=headers,
-                                                method=method), timeout=40)
+                                                method=method), timeout=timeout)
 
     def info(self, route, method='GET', data=None):
         with self.call(route,method,data) as res:

@@ -18,10 +18,13 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from check_content import ROOT, DEFAULT_CONFIG, config, sha, write
 from batch_transfer import BATCH_ROUTE, BatchError, BatchStore
 from run_checker import exclusive_run
+from live_progress import final_snapshot, pending_rows
+from result_cache import ActiveSignature, ResultCache
 
 REPORT_FILES = ('unified_review.json', 'unified_review.csv', 'unified_review.xlsx', 'summary.json')
 ACTIVE = {'queued', 'running'}
 JOB = re.compile(r'/abuse/v1/jobs/([0-9a-f]{32})(/reports\.zip)?')
+LIVE = re.compile(r'/abuse/v1/batches/([0-9a-f]{32})/results')
 JOB_ID = re.compile(r'[0-9a-f]{32}')
 MAX_BODY = 1024
 MAX_MANIFEST = 512*1024
@@ -36,10 +39,12 @@ def report_stamp(path):
 
 
 class Jobs:
-    def __init__(self, root, reports, run, *, factory=None):
+    def __init__(self, root, reports, run, *, factory=None, live_files=None, result_cache=None):
         self.root, self.run = Path(root), run
         self.reports = None if factory else Path(reports)
         self.factory = factory
+        self.live_files = live_files
+        self.result_cache = result_cache
         self.root.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.lock = threading.Lock()
         self.stop = threading.Event()
@@ -74,6 +79,9 @@ class Jobs:
                 return 409, {'error':'A scan is already active. Try again after it finishes.'}
             job = {'job_id':job_id,'status':'queued','limit_per_gpu':limit,'reports_available':False}
             (self.root/job_id).mkdir(mode=0o700, exist_ok=True)
+            live_dir = self.root/job_id/'live'
+            if self.live_files and live_dir.exists():
+                shutil.rmtree(live_dir)
             self.save(job)
             self.thread = threading.Thread(target=self.work, args=(job,))
             self.thread.start()
@@ -85,6 +93,7 @@ class Jobs:
         self.save(job)
         code, receipt, scan_seconds = None, None, None
         status = 'failed'
+        live = None
         temp = folder/'.reports.zip.tmp'
         try:
             reports, run = self.factory(job['job_id']) if self.factory else (self.reports,self.run)
@@ -101,13 +110,23 @@ class Jobs:
                         archive.write(reports/n, n)
                 receipt = sha(temp)
                 os.replace(temp, folder/'reports.zip')
+                if self.live_files:
+                    snapshot = final_snapshot(reports, self.live_files(job['job_id']))
+                    write(folder/'live-final.json', snapshot)
+                    live = snapshot['live_sha256']
                 status = 'complete' if code == 0 else 'incomplete'
+                if self.result_cache and live:
+                    try:
+                        self.result_cache.record(snapshot)
+                    except Exception as exc:
+                        # Optional acceleration must not hide a valid report.
+                        print(f'Cache write failed: {type(exc).__name__}',file=sys.stderr,flush=True)
         except Exception as exc:
             print(f"Report job {job['job_id']} failed: {type(exc).__name__}", file=sys.stderr, flush=True)
         finally:
             temp.unlink(missing_ok=True)
             self.save({**job, 'status':status, 'exit_code':code, 'report_sha256':receipt,
-                      'scan_seconds':scan_seconds,
+                      'scan_seconds':scan_seconds, **({'live_sha256':live} if live else {}),
                       'reports_available':status in {'complete','incomplete'}})
 
     def close(self):
@@ -172,9 +191,16 @@ def build_server(port, token, jobs, bind='127.0.0.1', tls=None, batches=None):
                 return 200,batches.declare(batch,payload['files'])
             payload = self.read_json(MAX_BODY)
             if action == 'ack':
+                job = jobs.get(batch)
+                if set(payload) == {'live_sha256'}:
+                    digest = payload['live_sha256']
+                    if (not jobs.live_files or not job or not isinstance(digest,str)
+                            or not job.get('live_sha256') or not hmac.compare_digest(digest, job['live_sha256'])):
+                        raise BatchError('Final live results receipt does not match.',409)
+                    return 200,batches.release(batch,job['report_sha256'],job)
                 if set(payload)!={'report_sha256'}:
-                    raise BatchError('Expected report_sha256.')
-                return 200,batches.release(batch,payload['report_sha256'],jobs.get(batch))
+                    raise BatchError('Expected report_sha256 or live_sha256.')
+                return 200,batches.release(batch,payload['report_sha256'],job)
             retry = payload.get('retry',False)
             if set(payload)-{'retry'} or type(retry) is not bool:
                 raise BatchError('Expected an optional retry boolean.')
@@ -183,6 +209,19 @@ def build_server(port, token, jobs, bind='127.0.0.1', tls=None, batches=None):
             if not info['ready'] and not (old and info['released']):
                 raise BatchError('The batch still has missing uploads.',409)
             return jobs.submit(batch,None,retry=retry)
+
+        def do_POST(self):
+            if not self.authorized():
+                return
+            if self.path != '/abuse/v1/batches/cache/lookup' or not jobs.result_cache:
+                return self.json_response(404,{'error':'Not found.'})
+            try:
+                payload = self.read_json(16384)
+                if set(payload) != {'sha256'}:
+                    raise ValueError('Expected sha256.')
+                return self.json_response(200,jobs.result_cache.lookup(payload['sha256']))
+            except (ValueError,UnicodeError):
+                return self.json_response(400,{'error':'Expected at most 100 valid SHA-256 identifiers.'})
 
         def do_PUT(self):
             if not self.authorized():
@@ -216,7 +255,25 @@ def build_server(port, token, jobs, bind='127.0.0.1', tls=None, batches=None):
                 return
             if self.path == '/health':
                 return self.json_response(200, {'service':'abuse-checker','status':'ready',
-                                               'mode':'upload' if batches else 'fixed-source'})
+                                               'mode':'upload' if batches else 'fixed-source',
+                                               'live_results':bool(jobs.live_files), 'result_cache':bool(jobs.result_cache)})
+            live_route = LIVE.fullmatch(self.path)
+            if live_route and jobs.live_files:
+                job_id = live_route[1]
+                job = jobs.get(job_id)
+                if not job:
+                    return self.json_response(404, {'error':'Job not found.'})
+                try:
+                    if job.get('live_sha256') and job['status'] in {'complete','incomplete'}:
+                        payload = json.loads((jobs.root/job_id/'live-final.json').read_text(encoding='utf-8'))
+                    elif job['status'] == 'running':
+                        signature, rows = pending_rows(jobs.root/job_id/'live', jobs.live_files(job_id))
+                        payload = {'signature':signature,'rows':rows}
+                    else:
+                        payload = {'signature':None,'rows':[]}
+                    return self.json_response(200, {'status':job['status'], **payload})
+                except (OSError, ValueError):
+                    return self.json_response(409, {'error':'Live result data could not be verified.'})
             route = JOB.fullmatch(self.path)
             job = jobs.get(route[1]) if route else None
             if not job:
@@ -335,10 +392,14 @@ def main():
                 reports=folder/'work'
                 scan_config=folder/'scanner-config.json'
                 write(scan_config,{**cfg,'reports':str(reports/'content-checker'),
-                                   'report_relative_sources':True})
+                                   'report_relative_sources':True,
+                                   'live_progress':str(state/'upload-jobs'/batch/'live')})
                 return reports,scan_runner(batches.videos(batch),scan_config,a.gpus)
 
-            jobs = Jobs(state/'upload-jobs', None, None, factory=factory)
+            cache = ResultCache(state/'result-cache.sqlite3', ActiveSignature(cfg))
+            cache.restore(state/'upload-jobs')
+            jobs = Jobs(state/'upload-jobs', None, None, factory=factory,
+                        live_files=lambda batch: batches.meta(batch)['files'], result_cache=cache)
         else:
             batches = None
             scan_config = state/'scanner-config.json'

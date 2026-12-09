@@ -75,3 +75,22 @@ later batches finish; use each batch's `summary.json` to review what happened.
 
 No private FTP server, Vast.ai host, Windows machine or real CUDA GPU was
 used in local verification.
+
+### Caller-side import file
+
+After each uploaded batch, the updated client saves
+`<output>/<job-id>/abuse_status.csv` on the calling machine, alongside the
+existing four reports. It has exactly three columns: `song_name` (filename
+without .mp4), `song_path` (full path on the caller, not the GPU upload path),
+and `abuse`. A completed visual scan with a flag is `1`; a completed scan
+with no sampled visual flag is `0`. Incomplete scans have an empty status;
+do not coerce it to zero. The CSV does not certify playback or evaluate lyrics.
+For exact filenames, use CSV-aware import and treat the two path/name fields
+as text, including if opening via Excel's import workflow.
+
+The client uses the exact relative paths from its upload plan to join to the
+verified GPU report. It writes the CSV before acknowledging receipt, so a
+failed join or write leaves that batch's GPU uploads staged. The REST API,
+report archive, batch prefetch and original files are unchanged. To compare a
+new scanner version, use a **new output folder** so the caller creates fresh
+job IDs rather than resuming saved runs. See [ABUSE-640M-UPGRADE.md](ABUSE-640M-UPGRADE.md).

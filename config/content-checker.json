@@ -1,18 +1,18 @@
 {
   "visual": {
-    "sample_every_seconds": 2,
+    "sample_every_seconds": 1,
     "inference_batch_frames": 4,
     "max_frames_per_video": 1800,
-    "recheck_every_seconds": 1,
+    "recheck_every_seconds": 0.5,
     "recheck_radius_seconds": 4,
     "max_second_pass_frames": 3600,
     "nudenet": {
       "enabled": true,
       "device": "cuda:0",
-      "model_path": "models/nudenet/320n.onnx",
-      "model_revision": "nudenet-3.4.2-320n",
-      "inference_resolution": 320,
-      "review_score_threshold": 0.3
+      "model_path": "models/nudenet/640m.onnx",
+      "model_revision": "nudenet-v3.4-weights-640m",
+      "inference_resolution": 640,
+      "review_score_threshold": 0.55
     },
     "violence": {
       "enabled": true,

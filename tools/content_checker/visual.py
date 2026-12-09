@@ -304,10 +304,11 @@ class VisualAnalyzer:
             self.detectors.append(TransformersQwenViolenceAdapter(violence))
 
     def _run_pass(self, video_path, times, pass_number, duration, planned_count,
-                  budget_limited=False, windows=None):
+                  budget_limited=False, windows=None, shared_predictions=None):
         import cv2
         findings, errors, samples = [], [], []
-        prediction_cache=OrderedDict()
+        prediction_cache=OrderedDict() if shared_predictions is None else shared_predictions
+        prediction_limit=64 if shared_predictions is None else 4096
         cache_identical=self.cfg.get('cache_identical_frames',True)
         if type(cache_identical) is not bool:raise ValueError('cache_identical_frames must be boolean')
         batch_frames = self.cfg.get('inference_batch_frames', 1)
@@ -381,7 +382,7 @@ class VisualAnalyzer:
                 if not verified:
                     issues.append({"type": "timestamp_unverified", "requested_s": requested,
                                    "actual_s": sample["actual_timestamp_s"]})
-                key = ((tuple(frame.shape), str(frame.dtype), hashlib.sha256(frame.tobytes()).digest())
+                key = ((tuple(frame.shape), str(frame.dtype), hashlib.sha256(frame if getattr(getattr(frame, "flags", None), "c_contiguous", False) else frame.tobytes()).digest())
                        if cache_identical else None)
                 decoded.append((sample, issues, frame, actual if usable else requested, key))
             return decoded
@@ -468,7 +469,7 @@ class VisualAnalyzer:
                         report['inference_calls'] += 1
                         if cache_identical:
                             prediction_cache[key] = hits
-                            if len(prediction_cache) > 64:
+                            if len(prediction_cache) > prediction_limit:
                                 prediction_cache.popitem(last=False)
                             report['prediction_cache_hits'] += len(indexes) - 1
                         for i in indexes:
@@ -526,8 +527,10 @@ class VisualAnalyzer:
         budget = int(self.cfg.get("max_frames_per_video", 600))
         last = max(0.0, duration - min(0.25, duration / 2.0))
         first_times, first_planned, first_limited = _schedule(0, last, every, budget)
+        shared_predictions = OrderedDict()
         first_hits, first = self._run_pass(
-            video_path, first_times, 1, duration, first_planned, first_limited)
+            video_path, first_times, 1, duration, first_planned, first_limited,
+            shared_predictions=shared_predictions)
         enabled_categories = {cat for d in self.detectors for cat in d.categories}
         absent_detectors = sorted({"nudity", "physical_fighting",
                                   "graphic_injury_or_weapon_attack"} - enabled_categories)
@@ -578,7 +581,8 @@ class VisualAnalyzer:
             second_times.append(round(end if local_index == count else
                                       start + local_index * second_every, 6))
         second_hits, second = self._run_pass(
-            video_path, second_times, 2, duration, second_planned, second_limited, windows)
+            video_path, second_times, 2, duration, second_planned, second_limited, windows,
+            shared_predictions=shared_predictions)
         second["trigger"] = "technical_retry" if retry_all else (
             "first_pass_findings" if first_hits else "none")
         findings = first_hits + second_hits  # A negative recheck never clears earlier evidence.

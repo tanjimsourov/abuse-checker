@@ -15,8 +15,9 @@ import time
 import uuid
 
 from catalog import (append_event, connect, event_schema, export, fingerprint,
-                     import_reviews, init_master, integrity, inventory, merge,
+                     import_reviews, init_master, integrity, inventory, latest, merge,
                      pending, set_setting)
+from live_progress import publish_asset
 from check_content import DEFAULT_CONFIG, ROOT, config, manifest, screen, write
 from run_checker import exclusive_run, gpu_preflight, make_analyzer, prepare_models, source_files
 
@@ -87,6 +88,8 @@ def worker(plan_path):
                 event_schema(c);append_event(c,aid,sig,'visual',visual['status'],visual,gpu)
             print(f'[GPU {gpu}] visual {visual["status"]} | {len(visual.get("findings",[]))} findings | attempt {n+1}',flush=True)
             if visual['status']!='error':break
+        if cfg.get('live_progress'):
+            publish_asset(cfg['live_progress'], aid, sig, visual)
     return 0
 
 
@@ -224,7 +227,14 @@ def main(argv=None):
                     summary=export(c,out,sig,policy,finished=True)
                     print(json.dumps(summary),flush=True);return 0
                 jobs=pending(c,sig,max_attempts,a.retry_errors,len(a.gpus),a.limit)
-                export(c,out,sig,policy,finished=False)
+                if cfg.get('live_progress'):
+                    # Recover committed complete results on retry without re-running them.
+                    for aid, in c.execute('SELECT asset_id FROM assets'):
+                        item = latest(c,aid,sig)
+                        if item:
+                            publish_asset(cfg['live_progress'], aid, sig, item['payload'])
+                else:
+                    export(c,out,sig,policy,finished=False)
             def progress():
                 with connect(db) as c:
                     merge_all(c)

@@ -75,8 +75,9 @@ Outputs are in `reports/` by default:
   partial or errored videos. `progress.sqlite3` and the worker databases store
   checkpoints; keep them on durable local disk.
 
-Default sampling is one frame every two seconds. Flagged windows get a denser
-second pass. A flag is a candidate for review, not proof. `ORANGE_REVIEW` means
+Default sampling is one frame every second. Flagged windows are sampled
+every 0.5 seconds within a 4-second radius. NudeNet uses its 640m weights at
+640-pixel inference resolution and a 0.55 flag threshold. A flag is a candidate for review, not proof. `ORANGE_REVIEW` means
 a possible finding; `UNVERIFIED_NO_FLAG` means nothing was flagged on sampled
 frames; `INCOMPLETE` means the scan or source could not be verified.
 
@@ -101,7 +102,9 @@ Exit codes: 0 = no detected technical failure in the requested operation,
 ## Download reports to another machine
 
 For caller-side video uploads with one batch prefetched during the scan, see
-[BATCH-SETUP.md](BATCH-SETUP.md).
+[BATCH-SETUP.md](BATCH-SETUP.md). Upload batches also save a caller-side
+three-column abuse CSV. For the 640m rollout, see
+[ABUSE-640M-UPGRADE.md](ABUSE-640M-UPGRADE.md).
 
 See [API-SETUP.md](API-SETUP.md) for the optional private HTTPS report API and
 the Windows/Linux download client. The GPU keeps its checkpoints; the caller
