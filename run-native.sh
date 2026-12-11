@@ -3,6 +3,16 @@
 set -euo pipefail
 ROOT=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 cd "$ROOT"
+if [[ -z ${ABUSE_PREINSTALLED_PYTHON:-} ]] && ! command -v python3.11 >/dev/null && [[ -x /venv/main/bin/python ]]; then
+  ABUSE_PREINSTALLED_PYTHON=/venv/main/bin/python
+fi
+if [[ -n ${ABUSE_PREINSTALLED_PYTHON:-} ]]; then
+  [[ -x "$ABUSE_PREINSTALLED_PYTHON" ]] || { echo 'ABUSE_PREINSTALLED_PYTHON is not executable.' >&2; exit 1; }
+  command -v ffmpeg >/dev/null && command -v ffprobe >/dev/null || { echo 'FFmpeg and FFprobe are required.' >&2; exit 1; }
+  export HF_HOME=${HF_HOME:-$ROOT/models/huggingface-cache}
+  export PYTHONUNBUFFERED=1 TOKENIZERS_PARALLELISM=false HF_HUB_DISABLE_TELEMETRY=1
+  exec "$ABUSE_PREINSTALLED_PYTHON" -u tools/gpu_dispatch.py "$@"
+fi
 PYTHON_BIN=${PYTHON_BIN:-python3.11}
 if [[ -x .venv-abuse/bin/python ]] && ! command -v "$PYTHON_BIN" >/dev/null; then
   PYTHON_BIN="$ROOT/.venv-abuse/bin/python"
