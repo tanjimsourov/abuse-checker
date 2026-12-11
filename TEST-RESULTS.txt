@@ -1,13 +1,17 @@
-Abuse checker — RTX 3090 profile and prefetched MP4 batches
+CPU-only simulated tests; no CUDA hardware tested.
+test_failure_closes_pool (test_persistent_gpu.PoolTests.test_failure_closes_pool) ... ok
+test_interruption_closes_pool (test_persistent_gpu.PoolTests.test_interruption_closes_pool) ... ok
+test_no_pending_does_not_start_workers (test_persistent_gpu.PoolTests.test_no_pending_does_not_start_workers) ... ok
+test_pilot_cap (test_persistent_gpu.PoolTests.test_pilot_cap) ... ok
+test_signature_change_replaces_workers (test_persistent_gpu.PoolTests.test_signature_change_replaces_workers) ... ok
+test_argument_replacement (test_restart_dynamic_api.ResumeTests.test_argument_replacement) ... ok
+test_inspection_no_secret_and_no_restart (test_restart_dynamic_api.ResumeTests.test_inspection_no_secret_and_no_restart) ... ok
+test_restart_preserves_settings_and_enables_four (test_restart_dynamic_api.ResumeTests.test_restart_preserves_settings_and_enables_four) ... ok
+test_restricted_visibility_blocks_restart (test_restart_dynamic_api.ResumeTests.test_restricted_visibility_blocks_restart) ... ok
+test_rollback_restores_original_api (test_restart_dynamic_api.ResumeTests.test_rollback_restores_original_api) ... ok
+test_smoke_failure_restores_original_launch (test_restart_dynamic_api.ResumeTests.test_smoke_failure_restores_original_launch) ... ok
 
-42 tests passed locally from a fresh ZIP extraction. The suite checks the
-one-GPU preset and overrides, simulated CUDA OOM downshifts (including
-4-to-2 and 2-to-1 while keeping all samples), secure HTTPS/report download,
-caller timing, and a simulated 203-file run staged as 100/100/3. It verifies
-the next upload overlaps the scan and cleanup affects only acknowledged GPU
-copies. Bash launcher syntax was checked.
+----------------------------------------------------------------------
+Ran 13 tests in 15.264s
 
-The current profile is based on the dashboard (one 24 GiB RTX 3090 and six
-CPU threads), not a live benchmark. No real CUDA inference, external host,
-live Vast.ai instance or transfer rates were tested. Run the pilot in
-RTX3090-SETUP.md before picking a final throughput setting.
+OK
