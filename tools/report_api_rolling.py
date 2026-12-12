@@ -33,9 +33,9 @@ def verify_base(root=ROOT):
 
 
 def profile_settings():
-    window=int(os.getenv('ROLL_WINDOW','2'))
-    if window != 2:
-        raise ValueError('The rolling client supports a two-batch window')
+    window=int(os.getenv('ROLL_WINDOW','8'))
+    if window != 8:
+        raise ValueError('The song streaming client requires an eight-song window')
     return window
 
 
@@ -174,12 +174,13 @@ def main():
         class Handler(Parent):
             def json_response(self,status,payload):
                 if status==200 and self.path=='/health' and payload.get('service')=='abuse-checker':
-                    payload={**payload,'rolling_profile':'rolling-v3','rolling_window':window}
+                    payload={**payload,'rolling_profile':'rolling-v4','rolling_window':window}
                 return super().json_response(status,payload)
         server.RequestHandlerClass=Handler
         return server
     api.Jobs=make_jobs(api,window)
-    api.BatchStore=make_store(bt,window)
+    # Leave room for an unfinished batch from the previous 40-song client plan.
+    api.BatchStore=make_store(bt,window+2)
     api.scan_runner=runner
     api.build_server=build
     dispatch.exclusive_run=batch_lock
