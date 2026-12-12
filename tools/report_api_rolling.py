@@ -76,6 +76,16 @@ def make_jobs(api,window):
 
 def make_store(bt,window):
     class RollingStore(bt.BatchStore):
+        def release(self,batch,receipt,job):
+            result=super().release(batch,receipt,job)
+            if result.get('released'):
+                folder=self.folder(batch)
+                work=folder/'work'
+                if work.exists():
+                    shutil.rmtree(work)
+                (folder/'scanner-config.json').unlink(missing_ok=True)
+            return result
+
         def declare(self,batch,files):
             # Pinned upstream validation, with a bounded staging window instead of two.
             if not isinstance(files,list) or not 1<=len(files)<=bt.MAX_BATCH_FILES:
